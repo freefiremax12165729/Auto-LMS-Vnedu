@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "vnEdu Quest Auto",
+  "version": "1.1.0",
+  "description": "Tự động hoàn thành nhiệm vụ và khóa học <100% còn hạn (module 3, 5, 6, 7, 8, 12, 19, 21, 23, 24) trên LMS vnEdu.",
+  "permissions": ["storage", "tabs", "scripting"],
+  "host_permissions": ["*://*.lms.vnedu.vn/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "vnEdu Quest Auto",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.lms.vnedu.vn/*"],
+      "world": "MAIN",
+      "run_at": "document_idle",
+      "js": ["content/main.js"]
+    },
+    {
+      "matches": ["*://*.lms.vnedu.vn/*"],
+      "world": "ISOLATED",
+      "run_at": "document_idle",
+      "js": ["content/bridge.js"]
+    }
+  ]
+}

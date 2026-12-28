@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>vnEdu Quest Auto</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <span class="dot" id="dot"></span>
+        <div>
+          <div class="title">vnEdu Quest Auto</div>
+          <div class="sub" id="tabInfo">Đang tìm tab LMS...</div>
+        </div>
+      </div>
+      <span class="pill" id="statusPill">nhàn rỗi</span>
+    </header>
+
+    <section class="controls">
+      <label class="field">
+        <span>Tốc độ video</span>
+        <select id="speed">
+          <option value="1">1x (an toàn)</option>
+          <option value="2">2x</option>
+          <option value="5">5x</option>
+          <option value="10">10x</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Số lượt quét</span>
+        <select id="passes">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3" selected>3</option>
+          <option value="5">5</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="actions">
+      <button id="startBtn" class="btn primary">Bắt đầu</button>
+      <button id="stopBtn" class="btn ghost" disabled>Dừng</button>
+    </section>
+
+    <div class="stats">
+      <span id="statPass">Lượt: —</span>
+      <span id="statPending">Chưa xong: —</span>
+      <span id="statDone">Đã xong: 0</span>
+    </div>
+
+    <div class="note" id="note"></div>
+    <div class="logs" id="logs"></div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
