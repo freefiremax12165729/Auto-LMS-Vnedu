@@ -7,7 +7,7 @@
   const state = {
     running: false,
     stopToken: 0,
-    opts: { videoSpeed: 1, maxPasses: 3 },
+    opts: { videoSpeed: 1, maxPasses: 3, mode: 'complete', resetPercent: 0.1, filter: '', autoReload: true },
     userId: '',
     lopId: '',
     token: ''
@@ -1089,16 +1089,151 @@
     return { tried, ok };
   }
 
+  // ---------------------------------------------------------------- reset mode
+
+  function normalizeResetPercent(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return 0.1;
+    if (n >= 100) return 99.9;
+    return Math.round(n * 1000000) / 1000000;
+  }
+
+  // courseModulesCompletion/save updates each module's result_percent, and the
+  // course card's completion_percent is the aggregate of those rows. 0 is
+  // ignored server-side; small positive values (0.1 / 0.001) persist.
+  async function resetCourse(course, percent, tok) {
+    const courseId = String(course.id || '');
+    const courseName = course.name || courseId;
+    if (!courseId) throw new Error('khóa học thiếu id');
+    const enjoin = await api('/service/course/enjoin', { id: courseId });
+    if (!enjoin.success) throw new Error('enjoin: ' + errMsg(enjoin));
+    const d = enjoin.data || {};
+
+    const modules = [];
+    const seen = new Set();
+    const addModule = (mid, instance, pct) => {
+      const id = String(mid ?? '');
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      modules.push({ id, instance: String(instance ?? ''), pct });
+    };
+    for (const comp of Object.values(d.completions || {})) {
+      if (comp) addModule(comp.course_module_id, comp.instance, comp.result_percent);
+    }
+    if (!modules.length) {
+      for (const arr of Object.values(d.courseHoclieus || {})) {
+        if (!Array.isArray(arr)) continue;
+        for (const h of arr) addModule(h.course_module_id, h.id, h.progress);
+      }
+    }
+    if (!modules.length) throw new Error('không tìm thấy course_module_id để hạ tiến độ');
+
+    let changed = 0;
+    for (const m of modules) {
+      if (tok !== state.stopToken) throw new Error('stopped');
+      const r = await api('/module/lms/service/courseModulesCompletion/save', {
+        data: {
+          course_id: courseId,
+          course_module_id: m.id,
+          result_percent: percent
+        }
+      });
+      if (!r || !r.success) throw new Error(`save module ${m.id}: ${errMsg(r)}`);
+      if (r.data && Number(r.data.view_only) === 1) {
+        throw new Error(`khóa chỉ xem lại (view_only) - server không cho hạ tiến độ module ${m.id}`);
+      }
+      changed += 1;
+      log('info', `  module ${m.id} (${m.pct ?? '?'}% → ${percent}%)`);
+      await sleep(150, tok);
+    }
+
+    // The list endpoint can lag one request behind after a write; poll briefly.
+    let after = null;
+    for (let i = 0; i < 4; i++) {
+      const scan = await fetchCourseScan();
+      after = scan.list.find((x) => String(x.id) === courseId) || null;
+      if (after && coursePct(after) < 100) break;
+      await sleep(350, tok);
+    }
+    const afterPct = after ? coursePct(after) : NaN;
+    if (!Number.isFinite(afterPct) || afterPct >= 100) {
+      // Probe modules to tell "server ignored the write" from "content was deleted".
+      const dead = [];
+      for (const m of modules) {
+        const info = await api('/service/study/getNhiemVuStudyInformation', { nhiemVuId: m.id });
+        if (!info || !info.success) dead.push(m.id);
+      }
+      if (dead.length && dead.length === modules.length) {
+        throw new Error('học liệu/module của khóa không còn tồn tại (đã bị xóa/cập nhật) - server trả thành công nhưng không ghi nhận');
+      }
+      if (dead.length) {
+        throw new Error(`server chưa ghi nhận hạ tiến độ (còn ${after ? afterPct : '?'}%); module không tồn tại: ${dead.join(', ')}`);
+      }
+      throw new Error(`server chưa ghi nhận hạ tiến độ (còn ${after ? afterPct : '?'}%)`);
+    }
+    log('ok', `Đã hạ khóa "${courseName}" (${courseId}) từ ${coursePct(course)}% → ${afterPct}% (${changed} module).`);
+    return { changed, afterPct };
+  }
+
+  async function runReset(opts, tok) {
+    const percent = normalizeResetPercent(opts.resetPercent);
+    const filter = String(opts.filter || '').trim().toLowerCase();
+    const scan = await fetchCourseScan();
+    const now = Date.now();
+    const activeDone = scan.list.filter(
+      (c) => coursePct(c) >= 100 && timeWindow(c.start_date, c.end_date, now) === 'active'
+    );
+    const skippedExpired = scan.done.length - activeDone.length;
+    let targets = activeDone;
+    if (filter) {
+      targets = targets.filter((c) => `${c.name || ''} ${c.id || ''}`.toLowerCase().includes(filter));
+    }
+    emit('missions', { total: targets.length, pending: targets.length, pass: 1 });
+    log(
+      'info',
+      `Chế độ hạ tiến độ: ${targets.length} khóa đang diễn ra ở mức 100%${
+        filter ? ` (lọc "${filter}")` : ''
+      } → hạ về ${percent}%; bỏ qua ${Math.max(0, skippedExpired)} khóa đã hết hạn/chưa mở.`
+    );
+    let ok = 0;
+    for (const c of targets) {
+      if (tok !== state.stopToken) throw new Error('stopped');
+      const id = String(c.id || '');
+      const title = c.name || id;
+      emit('mission_start', { id, title, module_id: 'course' });
+      try {
+        await withTimeout(resetCourse(c, percent, tok), 2 * 60 * 1000, 'quá thời gian hạ tiến độ khóa');
+        ok += 1;
+        emit('mission_done', { id, title, module_id: 'course', ok: true });
+      } catch (e) {
+        const message = (e && e.message) || String(e);
+        if (message === 'stopped') throw e;
+        log('error', `Lỗi hạ khóa "${title}" (${id}): ${message}`);
+        emit('mission_done', { id, title, module_id: 'course', ok: false, error: message });
+      }
+      await sleep(400, tok);
+    }
+    log(ok === targets.length ? 'ok' : 'warn', `Hạ tiến độ xong: ${ok}/${targets.length} khóa về ${percent}%.`);
+  }
+
   // ---------------------------------------------------------------- runner
 
   async function run(opts, tok) {
     state.opts = {
       videoSpeed: Math.max(0.5, Number(opts.videoSpeed) || 1),
-      maxPasses: Math.max(1, Number(opts.maxPasses) || 3)
+      maxPasses: Math.max(1, Number(opts.maxPasses) || 3),
+      mode: opts.mode === 'reset' ? 'reset' : 'complete',
+      resetPercent: normalizeResetPercent(opts.resetPercent),
+      filter: String(opts.filter || ''),
+      autoReload: opts.autoReload !== false
     };
     emit('state', { running: true });
     await ensureProfile();
     if (!authToken()) throw new Error('Không tìm thấy token đăng nhập trong localStorage ("authen"). Hãy đăng nhập LMS trước.');
+    if (state.opts.mode === 'reset') {
+      await runReset(state.opts, tok);
+      return;
+    }
     log('info', `Bắt đầu quét nhiệm vụ + khóa học (videoSpeed=${state.opts.videoSpeed}x, maxPasses=${state.opts.maxPasses}).`);
 
     let pass = 0;
@@ -1229,8 +1364,13 @@
         else log('error', 'Dừng do lỗi: ' + message);
       })
       .finally(() => {
-        if (tok === state.stopToken) state.running = false;
+        const natural = tok === state.stopToken;
+        if (natural) state.running = false;
         emit('state', { running: false });
+        if (natural && opts && opts.autoReload !== false) {
+          log('info', 'Tự động tải lại trang sau 1 giây...');
+          setTimeout(() => location.reload(), 1000);
+        }
       });
   }
 

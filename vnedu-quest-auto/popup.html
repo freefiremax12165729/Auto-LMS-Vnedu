@@ -18,7 +18,12 @@
       <span class="pill" id="statusPill">nhàn rỗi</span>
     </header>
 
-    <section class="controls">
+    <section class="modes">
+      <label><input type="radio" name="mode" value="complete" checked /> Hoàn thành 100%</label>
+      <label><input type="radio" name="mode" value="reset" /> Hạ tiến độ</label>
+    </section>
+
+    <section class="controls" id="completeBox">
       <label class="field">
         <span>Tốc độ video</span>
         <select id="speed">
@@ -38,6 +43,22 @@
         </select>
       </label>
     </section>
+
+    <section class="controls hidden" id="resetBox">
+      <label class="field">
+        <span>Hạ về</span>
+        <select id="resetPct">
+          <option value="0.1" selected>0.1%</option>
+          <option value="0.001">0% (0.001)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Lọc tên khóa (trống = tất cả)</span>
+        <input id="filter" type="text" placeholder="vd: KHTN" />
+      </label>
+    </section>
+
+    <label class="check"><input type="checkbox" id="autoReload" checked /> Tự động tải lại trang sau khi xong</label>
 
     <section class="actions">
       <button id="startBtn" class="btn primary">Bắt đầu</button>

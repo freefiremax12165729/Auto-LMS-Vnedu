@@ -51,6 +51,19 @@ Tab LMS sẽ được đưa lên foreground khi chạy để timer không bị C
 - Nếu server trả `data.is_abnormal === 1` (chặn tua) → tự lùi về `last_time_action` và phát tuần tự theo thời gian thực (tốc độ chỉnh trong popup: 1x / 2x / 5x / 10x).
 - Nếu video có câu hỏi chèn (`lessonVideo.question`) → tự chọn đáp án `u === 1` và nộp.
 
+- Tự động tải lại trang sau khi chạy xong (mặc định bật, có thể tắt trong popup) để danh sách khóa/nhiệm vụ cập nhật tiến độ mới.
+
+## Báo lỗi khi hạ tiến độ
+- Khóa `view_only` (chỉ xem lại/hết hạn): báo rõ thay vì "server chưa ghi nhận".
+- Học liệu/module đã bị xóa khỏi khóa mà completion cũ còn sót: báo "module không còn tồn tại".
+
+## Hạ tiến độ (đảo ngược)
+
+- Chọn mode **Hạ tiến độ** trong popup → nhập mức hạ (`0.1%` hoặc `0.001%` để hiển thị 0%) → có thể lọc tên khóa (vd `KHTN`), để trống sẽ áp dụng cho các khóa **đang diễn ra** (`start_date` ≤ hiện tại ≤ `end_date`) đang ở 100%; tự bỏ qua khóa đã hết hạn hoặc chưa mở.
+- Với mỗi khóa mục tiêu: gọi `/service/course/enjoin` để lấy `completions`, rồi gọi `/module/lms/service/courseModulesCompletion/save` cho từng `course_module_id` với `result_percent` = mức hạ.
+- Server kẹp giá trị `0` thành `0.1%`; gửi số dương nhỏ như `0.001` thì danh sách hiển thị `0`.
+- Lưu ý: `completion_state` vẫn là `1` và tiến độ gốc của học liệu không đổi; chỉ `result_percent` / `completion_percent` của khóa bị hạ. Có thể khôi phục bằng mode **Hoàn thành 100%** hoặc gọi lại `courseModulesCompletion/save` với `result_percent: 100`.
+
 ## Học liệu chỉ xem lại
 
 Nếu server trả `data.view_only = 1` (nhiệm vụ đã hết hạn / đang ở chế độ xem lại), extension ghi cảnh báo và bỏ qua nhiệm vụ đó thay vì thử lại vô ích.
