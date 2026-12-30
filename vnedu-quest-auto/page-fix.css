@@ -1,0 +1,18 @@
+/* Keep the huge completion percent and progress bar inside LMS course cards.
+   LMS renders the bar as width: 1e+12% inside a non-clipping track, and the
+   percent label in a fixed 40px box with overflow visible. */
+.flex.items-center.gap-\[10px\] > .h-3.flex-grow {
+  overflow: hidden !important;
+  min-width: 0 !important;
+}
+
+.flex.items-center.gap-\[10px\] > .w-10.text-right.text-base.font-semibold {
+  width: auto !important;
+  max-width: 60%;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px !important;
+  line-height: 1.25;
+}

@@ -4,9 +4,16 @@
   window.__vqMainInstalled = true;
 
   const CH = '__vnedu_quest__';
+  const HUGE = 1000000000000000;
+  const NORMAL = 100;
+  // Backend clamps completion saves to max(old, new); a value just above 100
+  // bypasses the clamp for inflated rows and renders as 100.00% in the LMS.
+  const RESTORE_PCT = 100.00000000000001;
   const state = {
     running: false,
     stopToken: 0,
+    mode: 'complete',
+    target: NORMAL,
     opts: { videoSpeed: 1, maxPasses: 3, mode: 'complete', resetPercent: 0.1, filter: '', autoReload: true },
     userId: '',
     lopId: '',
@@ -166,7 +173,11 @@
   }
 
   function isDone(res) {
-    return (Number.isFinite(res.progress) && res.progress >= 100) || res.completion === 1;
+    const target = state.target || NORMAL;
+    if (state.mode === 'huge') {
+      return Number.isFinite(res.progress) && res.progress >= target;
+    }
+    return (Number.isFinite(res.progress) && res.progress >= target) || res.completion === 1;
   }
 
   function assertNotViewOnly(r, label) {
@@ -217,6 +228,7 @@
   // ---------------------------------------------------------------- module 3: presentation
 
   async function completePresentation(ctx, tok) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lms/service/lessonPresentation/study', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -243,8 +255,8 @@
         }
       });
 
-    if (!paged) {
-      const r = await save(100, 1);
+    if (!paged || target > NORMAL) {
+      const r = await save(target, 1);
       return assertSaveOk(r, 'presentation save');
     }
 
@@ -253,7 +265,7 @@
       Number(study.data && study.data.currentProcess && study.data.currentProcess.process) || 0,
       Number(study.data && study.data.max_page) || 1
     );
-    let r = await save(100, currentPage);
+    let r = await save(target, currentPage);
     if (!r || !r.success) throw new Error('presentation save: ' + errMsg(r));
     assertNotViewOnly(r, 'presentation save');
     let res = extractResult(r);
@@ -262,7 +274,7 @@
     // Server recomputes progress from pages; walk pages until it reports done.
     for (let page = currentPage + 1, i = 0; page <= currentPage + 400 && i < 400; page++, i++) {
       if (tok !== state.stopToken) throw new Error('stopped');
-      const pct = Math.min(100, Math.max(1, page));
+      const pct = Math.min(target, Math.max(1, page));
       r = await save(pct, page);
       if (!r || !r.success) throw new Error('presentation save: ' + errMsg(r));
       assertNotViewOnly(r, 'presentation save');
@@ -270,12 +282,13 @@
       if (isDone(res)) return res;
       if (i % 10 === 0) await sleep(120, tok);
     }
-    throw new Error('presentation did not reach 100%: ' + JSON.stringify((r && r.data) || r));
+    throw new Error('presentation did not reach ' + target + '%: ' + JSON.stringify((r && r.data) || r));
   }
 
   // ---------------------------------------------------------------- module 7: free
 
   async function completeFree(ctx) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lms/service/lessonFree/study', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -287,7 +300,7 @@
         lesson_free_id: ctx.itemId,
         course_id: ctx.courseId,
         course_module_id: ctx.courseModuleId,
-        result_percent: 100
+        result_percent: target
       }
     });
     return assertSaveOk(r, 'free save');
@@ -296,6 +309,7 @@
   // ---------------------------------------------------------------- module 21: igiao duc
 
   async function completeIGiaoDuc(ctx) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lmsCourse/service/lessonIGiaoDuc/study', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -307,7 +321,7 @@
         lesson_igiao_duc_id: ctx.itemId,
         course_id: ctx.courseId,
         course_module_id: ctx.courseModuleId,
-        result_percent: 100
+        result_percent: target
       }
     });
     return assertSaveOk(r, 'igiao duc save');
@@ -316,6 +330,7 @@
   // ---------------------------------------------------------------- module 8: homework
 
   async function completeHomework(ctx) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lms/service/homework/studyV2', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -326,7 +341,7 @@
       data: {
         course_id: ctx.courseId,
         course_module_id: ctx.courseModuleId,
-        result_percent: 100
+        result_percent: target
       }
     });
     return assertSaveOk(r, 'homework completion');
@@ -402,6 +417,7 @@
   }
 
   async function completeVideoEmbed(ctx) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lmsCourse/service/lessonVideoEmbed/study', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -414,7 +430,7 @@
       lesson_video_embed_id: ctx.itemId,
       course_id: ctx.courseId,
       course_module_id: ctx.courseModuleId,
-      result_percent: 100
+      result_percent: target
     };
     if (['phet', 'hanhtrangso', 'hoc10', 'taphuan'].some((s) => link.includes(s))) data.durationVideo = 100;
     if (Number(lesson.type_video) === 1) {
@@ -425,7 +441,7 @@
       log('info', `Video embed YouTube ${ctx.itemId}: thời lượng ${duration.toFixed(1)}s.`);
       data.durationVideo = duration;
       data.time_suspend = duration;
-      data.result_percent = 100;
+      data.result_percent = target;
     }
     const r = await api('/module/lms/service/lessonVideoEmbedInteractive/saveUserInteractive', { data });
     return assertSaveOk(r, 'video embed save');
@@ -434,6 +450,7 @@
   // ---------------------------------------------------------------- module 23: audio
 
   async function completeAudio(ctx) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lms/service/lessonAudio/study', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -446,7 +463,7 @@
         student_id: ctx.userId,
         course_id: ctx.courseId,
         course_module_id: ctx.courseModuleId,
-        resultPercent: 100
+        resultPercent: target
       }
     });
     return assertSaveOk(r, 'audio save');
@@ -455,6 +472,7 @@
   // ---------------------------------------------------------------- module 24: LTI
 
   async function completeLti(ctx) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lti/service/lti/getStudyData', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -462,8 +480,8 @@
     });
     if (!study.success) throw new Error('lti study: ' + errMsg(study));
     const sd = (study.data && study.data) || {};
-    const progression = (sd.result_percent !== undefined && Number(sd.result_percent) >= 100 && Number(sd.completion_state) === 1);
-    if (progression) return { progress: 100, completion: 1, raw: study };
+    const progression = (sd.result_percent !== undefined && Number(sd.result_percent) >= target && Number(sd.completion_state) === 1);
+    if (progression) return { progress: Number(sd.result_percent), completion: 1, raw: study };
     if (!sd.id || !sd.resource_link_id) throw new Error('lti study missing id/resource_link_id');
     const r = await api('/module/lti/service/lti/saveUserInteractive', {
       data: {
@@ -471,7 +489,7 @@
         course_module_id: ctx.courseModuleId,
         lti_item_id: sd.id,
         resource_link_id: sd.resource_link_id,
-        result_percent: 100
+        result_percent: target
       }
     });
     return assertSaveOk(r, 'lti save');
@@ -482,6 +500,7 @@
   // Mirrors ThamGiaNhiemVuModule5_V2.processScormData: the player posts a flat
   // dataUserInterActive object plus the full cmi JSON string in suspend_data_full.
   async function completeScorm(ctx) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lms/service/lessonScorm/study', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -492,6 +511,35 @@
     const sd = (study.data && study.data) || {};
     if (!sd.scormIdActive) throw new Error('scorm study missing scormIdActive');
     const version = String(sd.scormVersion || (sd.scorm && sd.scorm.version) || '1.2');
+
+    if (target > NORMAL) {
+      const val = String(target);
+      const suspend = 'progress=' + val + ';trigger=first_part_opened';
+      const t = /2004/.test(version) ? 'PT10S' : '00:00:10';
+      const full = {
+        suspend_data: suspend, launch_data: '', comments: '', comments_from_lms: '',
+        core: {
+          student_id: '', student_name: '', lesson_location: '', credit: '',
+          lesson_status: 'completed', entry: '', lesson_mode: 'normal', exit: 'suspend',
+          session_time: t, score: { raw: val, min: '0', max: val }
+        },
+        objectives: {},
+        student_data: { mastery_score: '', max_time_allowed: '', time_limit_action: '' },
+        student_preference: { audio: '', language: '', speed: '', text: '' },
+        interactions: {}
+      };
+      const fields = {
+        lesson_status: 'completed', credit: '', entry: '', exit: 'suspend', lesson_location: '',
+        lesson_mode: 'normal', session_time: t, suspend_data: suspend, total_time: t,
+        score_max: val, score_min: '0', score_raw: val, pattern: '', slide_id: '',
+        objectives_id: '', result: '', student_response: '', latency: '', time: '', type: '', weighting: '',
+        lesson_scorm_id: sd.scormIdActive, course_id: ctx.courseId, course_module_id: ctx.courseModuleId,
+        version: version, slide_states: {}, suspend_data_full: JSON.stringify(full)
+      };
+      const r = await api('/module/lms/service/lessonScormInteractive/saveUserInteractive', { data: fields });
+      if (!r.success) throw new Error('scorm save: ' + errMsg(r));
+      return assertSaveOk(r, 'scorm save');
+    }
 
     // Resume from any existing cmi state the server sent back (suspendData is base64 JSON).
     let cmi = null;
@@ -593,6 +641,7 @@
 
   // Mirrors ThamGiaNhiemVuModule19_V2.processXapiData + js/xapiProcess.js SendResult.
   async function completeXapi(ctx) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lms/service/lessonXApi/study', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -604,13 +653,13 @@
     const xapiId = sd.xapiIdActive || sd.xapi_id_active || sd.id;
     if (!xapiId) throw new Error('xapi study missing xapiIdActive');
 
-    const state = {
+    const savedState = {
       type: 'xapi',
       rootActivityId: null,
       result: {
         completed: true,
         success: true,
-        score: { raw: 100, min: 0, max: 100, scaled: 1 },
+        score: { raw: target, min: 0, max: target, scaled: 1 },
         duration: 'PT0H0M1S',
         totalTime: 'PT0H0M1S',
         location: ''
@@ -628,9 +677,9 @@
       session_time: '',
       suspend_data: '',
       total_time: 'PT0H0M1S',
-      score_max: 100,
+      score_max: target,
       score_min: 0,
-      score_raw: 100,
+      score_raw: target,
       scaled: 1,
       pattern: '',
       slide_id: '',
@@ -646,7 +695,8 @@
       course_id: ctx.courseId,
       course_module_id: ctx.courseModuleId,
       version: sd.xapiVersion,
-      suspend_data_full: JSON.stringify(state)
+      result_percent: target,
+      suspend_data_full: JSON.stringify(savedState)
     };
     const r = await api('/module/lms/service/lessonXApiInteractive/saveUserInteractive', { data });
     if (!r.success) throw new Error('xapi save: ' + errMsg(r));
@@ -735,6 +785,7 @@
   }
 
   async function completeVideo(ctx, tok) {
+    const target = state.target || NORMAL;
     const study = await api('/module/lms/service/lessonVideo/study', {
       id: ctx.itemId,
       cid: ctx.courseId,
@@ -767,11 +818,14 @@
       });
 
     // First try to settle at the end position. Some servers accept it, some flag a jump.
-    let save = await send(duration, 100);
+    let save = await send(duration, target);
     assertNotViewOnly(save, 'video save');
     if (save.success) {
       const res = extractResult(save);
       if (isDone(res)) return res;
+    }
+    if (target > NORMAL) {
+      throw new Error('video chưa đạt ' + target + '%: ' + JSON.stringify((save && save.data) || errMsg(save)));
     }
     let abnormal = save && save.data && Number(save.data.is_abnormal) === 1;
     let anchorPos = 0;
@@ -797,7 +851,7 @@
       const elapsed = (Date.now() - startedAt) / 1000;
       if (elapsed > maxSeconds) break;
       const pos = Math.min(duration, anchorPos + (Date.now() - anchorTs) / 1000 * speed);
-      const pct = Math.min(100, (pos / duration) * 100);
+      const pct = Math.min(target, (pos / duration) * target);
       save = await send(Number(pos.toFixed(2)), pct.toFixed(2));
       assertNotViewOnly(save, 'video save');
       if (save && save.data && Number(save.data.is_abnormal) === 1) {
@@ -811,7 +865,7 @@
       }
       if (save.success) {
         const res = extractResult(save);
-        if (res.progress - lastReport >= 25 || res.progress >= 100) {
+        if (res.progress - lastReport >= 25 || res.progress >= target) {
           lastReport = res.progress;
           log('info', `Video tiến độ ${Number.isFinite(res.progress) ? res.progress.toFixed(1) + '%' : pct.toFixed(1) + '%'}`);
         }
@@ -826,13 +880,13 @@
         durationVideo: duration,
         course_id: ctx.courseId,
         course_module_id: ctx.courseModuleId,
-        resultPercent: 100,
+        resultPercent: target,
         time_suspend: duration
       }
     });
     assertNotViewOnly(check, 'video save');
     if (check.success && isDone(extractResult(check))) return extractResult(check);
-    throw new Error('video chưa đạt 100%: ' + JSON.stringify((check && check.data) || errMsg(check)));
+    throw new Error('video chưa đạt ' + target + '%: ' + JSON.stringify((check && check.data) || errMsg(check)));
   }
 
   // ---------------------------------------------------------------- dispatcher
@@ -927,9 +981,11 @@
     const mid = String(m.module_id ?? '');
     const pct = Number(cs.result_percent);
     const stateVal = Number(cs.completion_state);
-    if (Number.isFinite(stateVal) && stateVal === 1) return true;
+    const target = state.target || NORMAL;
     if (mid === '4' || mid === '22') return false;
-    return Number.isFinite(pct) && pct >= 100;
+    if (state.mode === 'huge') return Number.isFinite(pct) && pct >= target;
+    if (Number.isFinite(stateVal) && stateVal === 1 && (state.mode !== 'huge' || pct >= target)) return true;
+    return Number.isFinite(pct) && pct >= target;
   }
 
   // LMS dates are "YYYY-MM-DD HH:mm:ss" in local time.
@@ -959,7 +1015,8 @@
     return Number.isFinite(n) ? n : 0;
   }
 
-  async function fetchCourseScan() {
+  async function fetchCourseScan(threshold) {
+    const doneAt = Number.isFinite(Number(threshold)) && Number(threshold) > 0 ? Number(threshold) : NORMAL;
     const res = await api('/service/course/getListCourseStudent', {
       tab: '',
       mon_id: '',
@@ -976,7 +1033,7 @@
     const expired = [];
     const notStarted = [];
     for (const c of list) {
-      if (coursePct(c) >= 100) {
+      if (coursePct(c) >= doneAt) {
         done.push(c);
         continue;
       }
@@ -1011,13 +1068,14 @@
   // Mirrors opening /app/khoa-hoc/<id> -> "Vào học": POST /service/course/enjoin
   // returns courseHoclieus (per section) and completions (keyed by lesson instance id).
   async function completeCourse(course, tok) {
+    const target = state.target || NORMAL;
     const courseId = String(course.id || '');
     const courseName = course.name || courseId;
     if (!courseId) throw new Error('khóa học thiếu id');
     const enjoin = await api('/service/course/enjoin', { id: courseId });
     if (!enjoin.success) throw new Error('enjoin: ' + errMsg(enjoin));
     const d = enjoin.data || {};
-    if (d.isXemLai === true || Number(d.isXemLai) === 1) {
+    if (state.mode !== 'huge' && (d.isXemLai === true || Number(d.isXemLai) === 1)) {
       throw new SkipError('khóa học chỉ xem lại (isXemLai) — server sẽ không ghi nhận tiến trình');
     }
     const completions = d.completions && typeof d.completions === 'object' ? d.completions : {};
@@ -1034,7 +1092,7 @@
     for (const h of items) {
       if (tok !== state.stopToken) throw new Error('stopped');
       const st = itemProgress(h, completions);
-      if (st.pct >= 100) continue;
+      if (st.pct >= target) continue;
       const id = String(h.id || '');
       const title = h.title || id;
       const moduleId = String(h.module_id ?? '');
@@ -1069,7 +1127,7 @@
           log('ok', `Xong học liệu ${id} "${title}" (khóa "${courseName}") — progress ${progressText}${res.completion === 1 ? ', completion=1' : ''}`);
           emit('mission_done', { id, title, module_id: moduleId, ok: true });
         } else {
-          log('warn', `Học liệu ${id} "${title}" (khóa "${courseName}") lưu xong nhưng server chưa xác nhận 100% (progress: ${progressText}) — sẽ thử lại lượt sau.`);
+          log('warn', `Học liệu ${id} "${title}" (khóa "${courseName}") lưu xong nhưng server chưa xác nhận ${target}% (progress: ${progressText}) — sẽ thử lại lượt sau.`);
           emit('mission_done', { id, title, module_id: moduleId, ok: false, error: `progress: ${progressText}` });
         }
       } catch (e) {
@@ -1091,16 +1149,27 @@
 
   // ---------------------------------------------------------------- reset mode
 
+  // Server ignores result_percent <= 0.1; lowest persisted value is 0.1001,
+  // which the course-list endpoint rounds back to "0.1".
+  const RESET_MIN_PCT = 0.1001;
+  const RESET_MAX_PCT = 99.9;
+
   function normalizeResetPercent(v) {
     const n = Number(v);
-    if (!Number.isFinite(n) || n <= 0) return 0.1;
-    if (n >= 100) return 99.9;
-    return Math.round(n * 1000000) / 1000000;
+    if (!Number.isFinite(n) || n <= 0.1) return RESET_MIN_PCT;
+    if (n >= 100) return RESET_MAX_PCT;
+    const rounded = Math.round(n * 1000000) / 1000000;
+    return rounded <= 0.1 ? RESET_MIN_PCT : rounded;
+  }
+
+  function resetPercentLabel(p) {
+    return p <= RESET_MIN_PCT ? '0.1' : String(p);
   }
 
   // courseModulesCompletion/save updates each module's result_percent, and the
-  // course card's completion_percent is the aggregate of those rows. 0 is
-  // ignored server-side; small positive values (0.1 / 0.001) persist.
+  // course card's completion_percent is the aggregate of those rows. The
+  // endpoint echoes the submitted progress even when the write is rejected,
+  // so every reset is verified against enjoin's raw result_percent.
   async function resetCourse(course, percent, tok) {
     const courseId = String(course.id || '');
     const courseName = course.name || courseId;
@@ -1129,8 +1198,17 @@
     if (!modules.length) throw new Error('không tìm thấy course_module_id để hạ tiến độ');
 
     let changed = 0;
+    const blocked = [];
     for (const m of modules) {
       if (tok !== state.stopToken) throw new Error('stopped');
+      const oldPct = Number(m.pct);
+      if (Number.isFinite(oldPct) && oldPct > 100) {
+        // Inflated rows (>100%) reject saves <=100% server-side.
+        blocked.push({ id: m.id, reason: `tiến độ ${m.pct}% >100%` });
+        log('warn', `  module ${m.id}: tiến độ ${m.pct}% >100% — server không cho hạ xuống ${resetPercentLabel(percent)}%`);
+        await sleep(150, tok);
+        continue;
+      }
       const r = await api('/module/lms/service/courseModulesCompletion/save', {
         data: {
           course_id: courseId,
@@ -1140,43 +1218,80 @@
       });
       if (!r || !r.success) throw new Error(`save module ${m.id}: ${errMsg(r)}`);
       if (r.data && Number(r.data.view_only) === 1) {
-        throw new Error(`khóa chỉ xem lại (view_only) - server không cho hạ tiến độ module ${m.id}`);
+        blocked.push({ id: m.id, reason: 'view_only' });
+        log('warn', `  module ${m.id}: chỉ xem lại (view_only) — bỏ qua`);
+        await sleep(150, tok);
+        continue;
       }
       changed += 1;
-      log('info', `  module ${m.id} (${m.pct ?? '?'}% → ${percent}%)`);
+      log('info', `  module ${m.id} (${m.pct ?? '?'}% → ${resetPercentLabel(percent)}%)`);
       await sleep(150, tok);
     }
 
-    // The list endpoint can lag one request behind after a write; poll briefly.
-    let after = null;
+    // Verify raw enjoin values: rejected writes still return success + echoed progress.
+    let remaining = [];
     for (let i = 0; i < 4; i++) {
+      const check = await api('/service/course/enjoin', { id: courseId });
+      if (check && check.success) {
+        const comps = Object.values((check.data || {}).completions || {});
+        remaining = [];
+        for (const m of modules) {
+          const comp = comps.find((c) => String(c.course_module_id) === m.id);
+          const p = comp ? Number(comp.result_percent) : NaN;
+          if (Number.isFinite(p) && p > percent + 0.000001) {
+            remaining.push({ id: m.id, pct: p });
+          }
+        }
+        if (!remaining.length) break;
+      }
+      await sleep(350, tok);
+    }
+
+    if (remaining.length) {
+      const reasons = remaining.map((x) => {
+        const b = blocked.find((y) => y.id === x.id);
+        return b ? `${x.id} (${b.reason})` : `${x.id} (còn ${x.pct}%)`;
+      });
+      const allBlocked = remaining.every((x) => blocked.some((y) => y.id === x.id));
+      const message = allBlocked
+        ? `không hạ được: ${reasons.join(', ')}`
+        : `server chưa ghi nhận hạ tiến độ: ${reasons.join(', ')}`;
+      if (allBlocked) {
+        if (changed === 0) throw new SkipError(message);
+        log('warn', `Khóa "${courseName}": hạ một phần — ${message}`);
+      } else {
+        throw new Error(message);
+      }
+    }
+
+    if (changed === 0) throw new SkipError('không có module nào hạ được');
+
+    // The course-list aggregate can lag behind the module writes; poll briefly.
+    let after = null;
+    for (let i = 0; i < 6; i++) {
       const scan = await fetchCourseScan();
       after = scan.list.find((x) => String(x.id) === courseId) || null;
       if (after && coursePct(after) < 100) break;
       await sleep(350, tok);
     }
     const afterPct = after ? coursePct(after) : NaN;
+    if (blocked.length && remaining.length) {
+      // Some modules were lowered, others stay locked/inflated: report partial honestly.
+      return { changed, afterPct, blocked };
+    }
     if (!Number.isFinite(afterPct) || afterPct >= 100) {
-      // Probe modules to tell "server ignored the write" from "content was deleted".
-      const dead = [];
-      for (const m of modules) {
-        const info = await api('/service/study/getNhiemVuStudyInformation', { nhiemVuId: m.id });
-        if (!info || !info.success) dead.push(m.id);
-      }
-      if (dead.length && dead.length === modules.length) {
-        throw new Error('học liệu/module của khóa không còn tồn tại (đã bị xóa/cập nhật) - server trả thành công nhưng không ghi nhận');
-      }
-      if (dead.length) {
-        throw new Error(`server chưa ghi nhận hạ tiến độ (còn ${after ? afterPct : '?'}%); module không tồn tại: ${dead.join(', ')}`);
+      if (blocked.length) {
+        throw new SkipError(`khóa vẫn còn module bị khóa: ${blocked.map((b) => `${b.id} (${b.reason})`).join(', ')}`);
       }
       throw new Error(`server chưa ghi nhận hạ tiến độ (còn ${after ? afterPct : '?'}%)`);
     }
     log('ok', `Đã hạ khóa "${courseName}" (${courseId}) từ ${coursePct(course)}% → ${afterPct}% (${changed} module).`);
-    return { changed, afterPct };
+    return { changed, afterPct, blocked: [] };
   }
 
   async function runReset(opts, tok) {
     const percent = normalizeResetPercent(opts.resetPercent);
+    const label = resetPercentLabel(percent);
     const filter = String(opts.filter || '').trim().toLowerCase();
     const scan = await fetchCourseScan();
     const now = Date.now();
@@ -1193,40 +1308,159 @@
       'info',
       `Chế độ hạ tiến độ: ${targets.length} khóa đang diễn ra ở mức 100%${
         filter ? ` (lọc "${filter}")` : ''
-      } → hạ về ${percent}%; bỏ qua ${Math.max(0, skippedExpired)} khóa đã hết hạn/chưa mở.`
+      } → hạ về ${label}%; bỏ qua ${Math.max(0, skippedExpired)} khóa đã hết hạn/chưa mở.`
     );
     let ok = 0;
+    let skipped = 0;
     for (const c of targets) {
       if (tok !== state.stopToken) throw new Error('stopped');
       const id = String(c.id || '');
       const title = c.name || id;
       emit('mission_start', { id, title, module_id: 'course' });
       try {
-        await withTimeout(resetCourse(c, percent, tok), 2 * 60 * 1000, 'quá thời gian hạ tiến độ khóa');
-        ok += 1;
-        emit('mission_done', { id, title, module_id: 'course', ok: true });
+        const r = await withTimeout(resetCourse(c, percent, tok), 2 * 60 * 1000, 'quá thời gian hạ tiến độ khóa');
+        if (r.blocked && r.blocked.length) {
+          skipped += 1;
+          const why = r.blocked.map((b) => `${b.id} (${b.reason})`).join(', ');
+          log('warn', `Hạ khóa "${title}" (${id}) một phần (${r.changed} module); còn khóa: ${why}`);
+          emit('mission_done', { id, title, module_id: 'course', ok: false, skipped: true, error: why });
+        } else {
+          ok += 1;
+          emit('mission_done', { id, title, module_id: 'course', ok: true });
+        }
       } catch (e) {
         const message = (e && e.message) || String(e);
         if (message === 'stopped') throw e;
-        log('error', `Lỗi hạ khóa "${title}" (${id}): ${message}`);
-        emit('mission_done', { id, title, module_id: 'course', ok: false, error: message });
+        if (e && e.skippable) {
+          skipped += 1;
+          log('warn', `Bỏ qua khóa "${title}" (${id}): ${message}`);
+          emit('mission_done', { id, title, module_id: 'course', ok: false, skipped: true, error: message });
+        } else {
+          log('error', `Lỗi hạ khóa "${title}" (${id}): ${message}`);
+          emit('mission_done', { id, title, module_id: 'course', ok: false, error: message });
+        }
       }
       await sleep(400, tok);
     }
-    log(ok === targets.length ? 'ok' : 'warn', `Hạ tiến độ xong: ${ok}/${targets.length} khóa về ${percent}%.`);
+    log(
+      ok === targets.length ? 'ok' : 'warn',
+      `Hạ tiến độ xong: ${ok}/${targets.length} khóa về ${label}%${skipped ? `, bỏ qua ${skipped} khóa` : ''}.`
+    );
+  }
+
+  // ---------------------------------------------------------------- restore mode
+
+  const RESTORE_THRESHOLD = 100.0001;
+
+  function inflatedModules(d) {
+    const out = [];
+    const seen = new Set();
+    const add = (mid, instance, pct, title) => {
+      const id = String(mid ?? '');
+      const n = Number(pct);
+      if (!id || seen.has(id) || !Number.isFinite(n) || n <= RESTORE_THRESHOLD) return;
+      seen.add(id);
+      out.push({ id, instance: String(instance ?? ''), pct: n, title: title || id });
+    };
+    for (const comp of Object.values(d.completions || {})) {
+      if (comp) add(comp.course_module_id, comp.instance, comp.result_percent, comp.title);
+    }
+    for (const arr of Object.values(d.courseHoclieus || {})) {
+      if (!Array.isArray(arr)) continue;
+      for (const h of arr) add(h.course_module_id, h.id, h.progress, h.title);
+    }
+    return out;
+  }
+
+  async function restoreCourse(course, tok) {
+    const courseId = String(course.id || '');
+    const courseName = course.name || courseId;
+    if (!courseId) throw new Error('khóa học thiếu id');
+    const enjoin = await api('/service/course/enjoin', { id: courseId });
+    if (!enjoin.success) throw new Error('enjoin: ' + errMsg(enjoin));
+    const d = enjoin.data || {};
+    const modules = inflatedModules(d);
+    if (!modules.length) return { changed: 0 };
+
+    emit('mission_start', { id: courseId, title: courseName, module_id: 'course' });
+    let changed = 0;
+    for (const m of modules) {
+      if (tok !== state.stopToken) throw new Error('stopped');
+      const r = await api('/module/lms/service/courseModulesCompletion/save', {
+        data: {
+          course_id: courseId,
+          course_module_id: m.id,
+          result_percent: RESTORE_PCT
+        }
+      });
+      if (!r || !r.success) throw new Error(`save module ${m.id}: ${errMsg(r)}`);
+      if (r.data && Number(r.data.view_only) === 1) {
+        throw new Error(`khóa chỉ xem lại (view_only) - server không cho khôi phục module ${m.id}`);
+      }
+      changed += 1;
+      log('info', `  module ${m.id} (${m.pct}% → 100.00%)`);
+      await sleep(150, tok);
+    }
+
+    const check = await api('/service/course/enjoin', { id: courseId });
+    if (!check.success) throw new Error('enjoin kiểm tra: ' + errMsg(check));
+    const left = inflatedModules(check.data || {});
+    const remaining = left.filter((x) => modules.some((m) => m.id === x.id));
+    if (remaining.length) {
+      throw new Error('server chưa khôi phục module: ' + remaining.map((m) => `${m.id} (${m.pct}%)`).join(', '));
+    }
+    log('ok', `Đã khôi phục khóa "${courseName}" (${courseId}) về 100.00% (${changed} module).`);
+    return { changed };
+  }
+
+  async function runRestore(tok) {
+    const scan = await fetchCourseScan();
+    const now = Date.now();
+    const candidates = scan.list.filter((c) => timeWindow(c.start_date, c.end_date, now) === 'active');
+    const skipped = scan.list.length - candidates.length;
+    emit('missions', { total: candidates.length, pending: candidates.length, pass: 1 });
+    log(
+      'info',
+      `Chế độ khôi phục 100%: kiểm tra ${candidates.length} khóa đang diễn ra tìm module có tiến độ >100%; bỏ qua ${skipped} khóa đã hết hạn/chưa mở.`
+    );
+    let ok = 0;
+    let repaired = 0;
+    for (const c of candidates) {
+      if (tok !== state.stopToken) throw new Error('stopped');
+      const id = String(c.id || '');
+      const title = c.name || id;
+      try {
+        const r = await withTimeout(restoreCourse(c, tok), 2 * 60 * 1000, 'quá thời gian khôi phục khóa');
+        if (r.changed > 0) {
+          ok += 1;
+          repaired += r.changed;
+          emit('mission_done', { id, title, module_id: 'course', ok: true });
+        }
+      } catch (e) {
+        const message = (e && e.message) || String(e);
+        if (message === 'stopped') throw e;
+        log('error', `Lỗi khôi phục khóa "${title}" (${id}): ${message}`);
+        emit('mission_done', { id, title, module_id: 'course', ok: false, error: message });
+      }
+      await sleep(250, tok);
+    }
+    log(ok > 0 || repaired > 0 ? 'ok' : 'info', `Khôi phục xong: sửa ${repaired} module trên ${ok}/${candidates.length} khóa.`);
   }
 
   // ---------------------------------------------------------------- runner
 
   async function run(opts, tok) {
+    const requestedMode = opts.mode === 'reset' || opts.mode === 'restore' || opts.mode === 'huge' ? opts.mode : 'complete';
     state.opts = {
       videoSpeed: Math.max(0.5, Number(opts.videoSpeed) || 1),
       maxPasses: Math.max(1, Number(opts.maxPasses) || 3),
-      mode: opts.mode === 'reset' ? 'reset' : 'complete',
+      mode: requestedMode,
       resetPercent: normalizeResetPercent(opts.resetPercent),
       filter: String(opts.filter || ''),
       autoReload: opts.autoReload !== false
     };
+    state.mode = requestedMode === 'huge' ? 'huge' : 'complete';
+    state.target = requestedMode === 'huge' ? HUGE : NORMAL;
     emit('state', { running: true });
     await ensureProfile();
     if (!authToken()) throw new Error('Không tìm thấy token đăng nhập trong localStorage ("authen"). Hãy đăng nhập LMS trước.');
@@ -1234,7 +1468,11 @@
       await runReset(state.opts, tok);
       return;
     }
-    log('info', `Bắt đầu quét nhiệm vụ + khóa học (videoSpeed=${state.opts.videoSpeed}x, maxPasses=${state.opts.maxPasses}).`);
+    if (state.opts.mode === 'restore') {
+      await runRestore(tok);
+      return;
+    }
+    log('info', `Bắt đầu quét nhiệm vụ + khóa học (${state.opts.mode === 'huge' ? '10^15%' : '100%'}, videoSpeed=${state.opts.videoSpeed}x, maxPasses=${state.opts.maxPasses}).`);
 
     let pass = 0;
     while (tok === state.stopToken) {
@@ -1289,7 +1527,7 @@
             log('ok', `Xong nhiệm vụ ${id} "${title}" — progress ${progressText}${res.completion === 1 ? ', completion=1' : ''}`);
             emit('mission_done', { id, title, module_id: String(m.module_id ?? ''), ok: true });
           } else {
-            log('warn', `Nhiệm vụ ${id} "${title}" lưu xong nhưng server chưa xác nhận 100% (progress: ${progressText}) — sẽ thử lại lượt sau.`);
+            log('warn', `Nhiệm vụ ${id} "${title}" lưu xong nhưng server chưa xác nhận ${state.target}% (progress: ${progressText}) — sẽ thử lại lượt sau.`);
             emit('mission_done', { id, title, module_id: String(m.module_id ?? ''), ok: false, error: `progress: ${progressText}` });
           }
           progressed = true;
@@ -1307,10 +1545,10 @@
         await sleep(500, tok);
       }
 
-      // 2) Khóa học có tiến độ < 100% (POST /service/course/getListCourseStudent)
+      // 2) Khóa học có tiến độ < target (POST /service/course/getListCourseStudent)
       let scan = null;
       try {
-        scan = await fetchCourseScan();
+        scan = await fetchCourseScan(state.target);
       } catch (e) {
         log('error', 'Không quét được danh sách khóa học: ' + ((e && e.message) || String(e)));
       }
@@ -1318,15 +1556,20 @@
         emit('missions', { total: all.length + scan.list.length, pending: pending.length + scan.active.length, pass });
         log(
           'info',
-          `Lượt ${pass}: khóa học — tổng ${scan.list.length}, ${scan.done.length} đã 100%, ${scan.active.length} chưa xong còn hạn, bỏ qua ${scan.expired.length} hết hạn, ${scan.notStarted.length} chưa mở.`
+          `Lượt ${pass}: khóa học — tổng ${scan.list.length}, ${scan.done.length} đã đạt ${state.target}%, ${scan.active.length} chưa đạt còn hạn, bỏ qua ${scan.expired.length} hết hạn, ${scan.notStarted.length} chưa mở.`
         );
+        const expiredTargets = state.mode === 'huge' ? scan.expired : [];
         for (const c of scan.expired) {
-          log('warn', `Bỏ qua khóa "${c.name || c.id}" (${c.id}): đã hết hạn (${c.end_date}), tiến độ ${coursePct(c)}%.`);
+          if (state.mode === 'huge') {
+            log('warn', `Thử khóa đã kết thúc "${c.name || c.id}" (${c.id}): tiến độ ${coursePct(c)}% (chế độ 10^15%).`);
+          } else {
+            log('warn', `Bỏ qua khóa "${c.name || c.id}" (${c.id}): đã hết hạn (${c.end_date}), tiến độ ${coursePct(c)}%.`);
+          }
         }
         for (const c of scan.notStarted) {
           log('info', `Bỏ qua khóa "${c.name || c.id}" (${c.id}): chưa đến thời gian mở (${c.start_date}), tiến độ ${coursePct(c)}%.`);
         }
-        for (const c of scan.active) {
+        for (const c of scan.active.concat(expiredTargets)) {
           if (tok !== state.stopToken) throw new Error('stopped');
           log('info', `Vào khóa "${c.name || c.id}" (${c.id}) — tiến độ ${coursePct(c)}%, hạn ${c.end_date || 'không giới hạn'}.`);
           try {

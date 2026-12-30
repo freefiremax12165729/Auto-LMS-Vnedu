@@ -8,14 +8,17 @@ const DEFAULT_CONFIG = { videoSpeed: 1, maxPasses: 3, mode: 'complete', resetPer
 
 function currentMode() {
   const el = document.querySelector('input[name="mode"]:checked');
-  return el && el.value === 'reset' ? 'reset' : 'complete';
+  const v = el && el.value;
+  return v === 'reset' || v === 'huge' || v === 'restore' ? v : 'complete';
 }
 
 function syncModeUi() {
-  const reset = currentMode() === 'reset';
+  const mode = currentMode();
+  const reset = mode === 'reset';
   $('completeBox').classList.toggle('hidden', reset);
   $('resetBox').classList.toggle('hidden', !reset);
-  $('startBtn').textContent = reset ? 'Hạ tiến độ' : 'Bắt đầu';
+  $('startBtn').textContent =
+    mode === 'reset' ? 'Hạ tiến độ' : mode === 'huge' ? 'Đẩy 10^15%' : mode === 'restore' ? 'Khôi phục 100%' : 'Bắt đầu';
 }
 
 function isLmsUrl(url) {
@@ -121,7 +124,11 @@ async function onStart() {
     setNote(
       cfg.mode === 'reset'
         ? `Đã gửi lệnh hạ tiến độ về ${cfg.resetPercent}%${cfg.filter ? ` (lọc "${cfg.filter}")` : ''}.`
-        : 'Đã gửi lệnh. Giữ tab LMS ở foreground để timer không bị throttle.'
+        : cfg.mode === 'huge'
+          ? 'Đã gửi lệnh đẩy tiến độ lên 10^15%. Giữ tab LMS ở foreground.'
+          : cfg.mode === 'restore'
+            ? 'Đã gửi lệnh khôi phục các module >100% về 100.00%.'
+            : 'Đã gửi lệnh. Giữ tab LMS ở foreground để timer không bị throttle.'
     );
   } catch (e) {
     setNote('Không gửi được lệnh: ' + (e && e.message ? e.message : String(e)));
@@ -147,15 +154,49 @@ async function onStop() {
   }
 }
 
+function downloadLog() {
+  const logs = (current && current.logs) || [];
+  const now = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`;
+  const lines = [
+    'vnEdu Quest Auto - log',
+    `Time: ${now.toISOString()}`,
+    `Tab: ${tab ? tab.url : ''}`,
+    `Running: ${current && current.running ? 'yes' : 'no'}`,
+    `Pass: ${current && current.pass ? current.pass : '-'}`,
+    `Pending: ${current && current.pending != null ? current.pending : '-'}`,
+    `Done: ${current && current.doneCount ? current.doneCount : 0}`,
+    ''
+  ].concat(
+    logs.map((l) => `[${fmtTime(l.ts)}] ${String(l.level || 'info').toUpperCase()} ${l.msg}`)
+  );
+  const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `vnedu-quest-log-${stamp}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try {
+      URL.revokeObjectURL(a.href);
+    } catch (e) {
+      /* ignore */
+    }
+    if (a.parentNode) a.parentNode.removeChild(a);
+  }, 1200);
+  setNote(`Đã tải log (${logs.length} dòng).`);
+}
+
 async function init() {
   const saved = await chrome.storage.local.get('vq_config');
   const cfg = { ...DEFAULT_CONFIG, ...(saved.vq_config || {}) };
   $('speed').value = String([1, 2, 5, 10].includes(Number(cfg.videoSpeed)) ? Number(cfg.videoSpeed) : 1);
   $('passes').value = String([1, 2, 3, 5].includes(Number(cfg.maxPasses)) ? Number(cfg.maxPasses) : 3);
-  const mode = cfg.mode === 'reset' ? 'reset' : 'complete';
+  const mode = ['reset', 'huge', 'restore'].includes(cfg.mode) ? cfg.mode : 'complete';
   const radio = document.querySelector(`input[name="mode"][value="${mode}"]`);
   if (radio) radio.checked = true;
-  $('resetPct').value = String([0.1, 0.001].includes(Number(cfg.resetPercent)) ? Number(cfg.resetPercent) : 0.1);
+  $('resetPct').value = String([0.1, 1].includes(Number(cfg.resetPercent)) ? Number(cfg.resetPercent) : 0.1);
   $('filter').value = cfg.filter || '';
   $('autoReload').checked = cfg.autoReload !== false;
   syncModeUi();
@@ -180,6 +221,7 @@ async function init() {
 
 $('startBtn').addEventListener('click', onStart);
 $('stopBtn').addEventListener('click', onStop);
+$('downloadLogBtn').addEventListener('click', downloadLog);
 document.querySelectorAll('input[name="mode"]').forEach((el) => el.addEventListener('change', syncModeUi));
 
 chrome.storage.onChanged.addListener((changes, area) => {

@@ -20,6 +20,8 @@
 
     <section class="modes">
       <label><input type="radio" name="mode" value="complete" checked /> Hoàn thành 100%</label>
+      <label><input type="radio" name="mode" value="huge" /> Đẩy 10^15%</label>
+      <label><input type="radio" name="mode" value="restore" /> Khôi phục 100%</label>
       <label><input type="radio" name="mode" value="reset" /> Hạ tiến độ</label>
     </section>
 
@@ -49,7 +51,7 @@
         <span>Hạ về</span>
         <select id="resetPct">
           <option value="0.1" selected>0.1%</option>
-          <option value="0.001">0% (0.001)</option>
+          <option value="1">1%</option>
         </select>
       </label>
       <label class="field">
@@ -72,6 +74,7 @@
     </div>
 
     <div class="note" id="note"></div>
+    <button id="downloadLogBtn" class="btn ghost logbtn">Tải log lỗi</button>
     <div class="logs" id="logs"></div>
 
     <script src="popup.js"></script>

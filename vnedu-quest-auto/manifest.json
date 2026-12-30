@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "vnEdu Quest Auto",
-  "version": "1.2.4",
-  "description": "Tự động hoàn thành nhiệm vụ và khóa học <100% còn hạn, hoặc hạ tiến độ khóa 100% về 0.1%/0% trên LMS vnEdu.",
+  "version": "1.3.1",
+  "description": "Tự động hoàn thành 100%, đẩy tiến độ lên 10^15%, khôi phục module lỗi >100% về 100%, hạ tiến độ khóa đang diễn ra về 0.1%/1% trên LMS vnEdu.",
   "permissions": ["storage", "tabs", "scripting"],
   "host_permissions": ["*://*.lms.vnedu.vn/*"],
   "background": {
@@ -36,6 +36,11 @@
       "world": "ISOLATED",
       "run_at": "document_idle",
       "js": ["content/bridge.js"]
+    },
+    {
+      "matches": ["*://*.lms.vnedu.vn/app/*"],
+      "css": ["page-fix.css"],
+      "run_at": "document_idle"
     }
   ]
 }
